@@ -113,6 +113,8 @@ import requests
 import urllib.parse
 import logging
 from functools import partial
+import json
+import hashlib
 
 from http import HTTPStatus
 
@@ -1269,7 +1271,216 @@ class CacheServer(SimpleHTTPRequestHandler):
     def __init__(self, *args, directory=None, **kwargs):
         super().__init__(*args, directory=directory, **kwargs)
 
+    def _send_json(self, status_code, payload):
+        body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        self.send_response(status_code)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json_body(self, max_bytes=200_000):
+        raw_len = self.headers.get('Content-Length')
+        if not raw_len:
+            return None, 'missing_content_length'
+        try:
+            n = int(raw_len)
+        except Exception:
+            return None, 'invalid_content_length'
+        if n < 0 or n > max_bytes:
+            return None, 'payload_too_large'
+        raw = self.rfile.read(n)
+        try:
+            return json.loads(raw.decode('utf-8')), None
+        except Exception:
+            return None, 'invalid_json'
+
+    def _compute_coverage(self, required_units, content):
+        text = str(content or '')
+        uniq = []
+        seen = set()
+        for u in required_units:
+            t = str((u or {}).get('type') or '')
+            v = str((u or {}).get('value') or '')
+            if not t or not v:
+                continue
+            key = f'{t}:{v}'
+            if key in seen:
+                continue
+            seen.add(key)
+            uniq.append({'type': t, 'value': v})
+        if not uniq:
+            return {'required': 0, 'covered': 0, 'coverageRate': 1.0}
+        covered = 0
+        for u in uniq:
+            if u['value'] in text:
+                covered += 1
+        return {'required': len(uniq), 'covered': covered, 'coverageRate': covered / len(uniq)}
+
+    def _deepseek_available(self):
+        if os.environ.get('DEEPSEEK_MOCK') == '1':
+            return True
+        return bool(os.environ.get('DEEPSEEK_API_KEY'))
+
+    def _generate_mock_text(self, required_units, seed_text, length, strategy):
+        units = [str((u or {}).get('value') or '') for u in required_units]
+        units = [u for u in units if u]
+        base = ''.join(units)
+        if strategy == 'polish' and seed_text:
+            content = str(seed_text)
+            for u in units:
+                if u not in content:
+                    content += u
+            return content
+        content = base
+        if length and len(content) < length:
+            content = content + ('。' * max(0, length - len(content)))
+        return content
+
+    def do_POST(self):
+        if self.path != '/api/generate':
+            return super().do_POST()
+        if self.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/json':
+            return self._send_json(400, {'ok': False, 'error': 'invalid_content_type'})
+        payload, err = self._read_json_body()
+        if err:
+            return self._send_json(400, {'ok': False, 'error': err})
+
+        mode = str(payload.get('mode') or '')
+        strategy = str(payload.get('strategy') or '')
+        topic = str(payload.get('topic') or '')
+        length = payload.get('length')
+        difficulty = payload.get('difficulty') if isinstance(payload.get('difficulty'), dict) else {}
+        constraints = payload.get('constraints') if isinstance(payload.get('constraints'), dict) else {}
+        required_units = constraints.get('requiredUnits') if isinstance(constraints.get('requiredUnits'), list) else []
+        coverage_required = bool(constraints.get('coverageRequired'))
+        seed_text = str(payload.get('seedText') or '')
+
+        if mode not in ('char', 'code'):
+            return self._send_json(400, {'ok': False, 'error': 'invalid_mode'})
+        if strategy not in ('generate', 'polish'):
+            return self._send_json(400, {'ok': False, 'error': 'invalid_strategy'})
+        if not isinstance(required_units, list) or len(required_units) == 0:
+            if coverage_required:
+                return self._send_json(400, {'ok': False, 'error': 'required_units_empty'})
+        if isinstance(length, (int, float)):
+            length = int(length)
+        else:
+            length = 0
+        if length < 0 or length > 5000:
+            return self._send_json(400, {'ok': False, 'error': 'invalid_length'})
+        if len(topic) > 100:
+            return self._send_json(400, {'ok': False, 'error': 'topic_too_long'})
+        if len(required_units) > 2000:
+            return self._send_json(400, {'ok': False, 'error': 'required_units_too_many'})
+        if strategy == 'polish' and not seed_text:
+            return self._send_json(400, {'ok': False, 'error': 'seed_text_required'})
+        if not self._deepseek_available():
+            return self._send_json(401, {'ok': False, 'error': 'deepseek_key_missing'})
+
+        base_url = os.environ.get('DEEPSEEK_BASE_URL') or 'https://api.deepseek.com'
+        model = os.environ.get('DEEPSEEK_MODEL') or 'deepseek-chat'
+        created_at = int(time.time() * 1000)
+        text_id = f"t_{created_at}_{os.urandom(4).hex()}"
+
+        if os.environ.get('DEEPSEEK_MOCK') == '1':
+            content = self._generate_mock_text(required_units, seed_text, length, strategy)
+            coverage = self._compute_coverage(required_units, content)
+            prompt_hash = 'sha256:' + hashlib.sha256(b'mock').hexdigest()
+            if coverage_required and coverage['coverageRate'] < 1.0:
+                return self._send_json(502, {'ok': False, 'error': 'coverage_failed'})
+            return self._send_json(200, {
+                'ok': True,
+                'textId': text_id,
+                'content': content,
+                'meta': {
+                    'model': model,
+                    'promptHash': prompt_hash,
+                    'createdAt': created_at,
+                    'coverage': coverage
+                }
+            })
+
+        prompt = {
+            'mode': mode,
+            'strategy': strategy,
+            'topic': topic,
+            'length': length,
+            'difficulty': difficulty,
+            'constraints': {'requiredUnits': required_units, 'coverageRequired': coverage_required},
+            'seedText': seed_text
+        }
+        prompt_str = json.dumps(prompt, ensure_ascii=False, separators=(',', ':'))
+        prompt_hash = 'sha256:' + hashlib.sha256(prompt_str.encode('utf-8')).hexdigest()
+
+        system_text = '你是一个生成中文训练文本的助手。必须覆盖 requiredUnits，且不要删除这些单位。'
+        user_text = (
+            f"mode={mode}\n"
+            f"strategy={strategy}\n"
+            f"topic={topic}\n"
+            f"length={length}\n"
+            f"difficulty={json.dumps(difficulty, ensure_ascii=False)}\n"
+            f"constraints={json.dumps({'requiredUnits': required_units, 'coverageRequired': coverage_required}, ensure_ascii=False)}\n"
+            f"seedText={seed_text}\n"
+            "请输出 content（纯文本）。"
+        )
+
+        url = base_url.rstrip('/') + '/chat/completions'
+        headers = {'Content-Type': 'application/json', 'Authorization': f"Bearer {os.environ.get('DEEPSEEK_API_KEY')}"}
+        req_body = {
+            'model': model,
+            'messages': [
+                {'role': 'system', 'content': system_text},
+                {'role': 'user', 'content': user_text}
+            ],
+            'temperature': 0.7
+        }
+        try:
+            r = requests.post(url, headers=headers, json=req_body, timeout=30)
+        except Exception:
+            return self._send_json(504, {'ok': False, 'error': 'upstream_timeout', 'meta': {'promptHash': prompt_hash}})
+        if r.status_code in (401, 403):
+            return self._send_json(r.status_code, {'ok': False, 'error': 'upstream_auth_failed', 'meta': {'promptHash': prompt_hash}})
+        if r.status_code == 429:
+            return self._send_json(429, {'ok': False, 'error': 'upstream_rate_limited', 'meta': {'promptHash': prompt_hash}})
+        if r.status_code >= 500:
+            return self._send_json(502, {'ok': False, 'error': 'upstream_error', 'meta': {'promptHash': prompt_hash}})
+        if r.status_code != 200:
+            return self._send_json(502, {'ok': False, 'error': 'upstream_bad_status', 'status': r.status_code, 'meta': {'promptHash': prompt_hash}})
+
+        try:
+            resp = r.json()
+        except Exception:
+            return self._send_json(502, {'ok': False, 'error': 'upstream_invalid_json', 'meta': {'promptHash': prompt_hash}})
+        content = (((resp.get('choices') or [{}])[0].get('message') or {}).get('content')) if isinstance(resp, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            return self._send_json(502, {'ok': False, 'error': 'upstream_empty_content', 'meta': {'promptHash': prompt_hash}})
+        coverage = self._compute_coverage(required_units, content)
+        if coverage_required and coverage['coverageRate'] < 1.0:
+            return self._send_json(502, {'ok': False, 'error': 'coverage_failed', 'meta': {'promptHash': prompt_hash, 'coverage': coverage}})
+        return self._send_json(200, {
+            'ok': True,
+            'textId': text_id,
+            'content': content,
+            'meta': {
+                'model': model,
+                'promptHash': prompt_hash,
+                'createdAt': created_at,
+                'coverage': coverage
+            }
+        })
+
     def do_GET(self):
+        if self.path == '/api/health':
+            return self._send_json(200, {
+                'ok': True,
+                'service': '86wubi-local',
+                'time': int(time.time() * 1000),
+                'features': {
+                    'deepseekProxy': self._deepseek_available(),
+                    'cacheFetch': True
+                }
+            })
         path = self.translate_path(self.path)
         if os.path.exists(path):
             # cache hit
@@ -1283,12 +1494,29 @@ class CacheServer(SimpleHTTPRequestHandler):
 
         character = res.group(1)
         character_unqoted = urllib.parse.unquote(character)
+        if (not character_unqoted) or (len(character_unqoted) != 1):
+            return super().do_GET()
+        if '/' in character_unqoted or '\\' in character_unqoted or '..' in character_unqoted:
+            return super().do_GET()
 
-        r = requests.get(f'https://www.52wubi.com/wbbmcx/tp/{character}.gif', stream=True)
+        cache_dir = os.path.join(self.directory, 'cache')
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+        except Exception:
+            return super().do_GET()
+
+        url_char = urllib.parse.quote(character_unqoted, safe='')
+        try:
+            r = requests.get(f'https://www.52wubi.com/wbbmcx/tp/{url_char}.gif', stream=True, timeout=(3, 6))
+        except Exception:
+            return super().do_GET()
         if r.status_code == 200:
-            with open(os.path.join(self.directory, 'cache', f'{character_unqoted}.gif'), 'wb') as f:
-                r.raw.decode_content = True
-                shutil.copyfileobj(r.raw, f)
+            try:
+                with open(os.path.join(cache_dir, f'{character_unqoted}.gif'), 'wb') as f:
+                    r.raw.decode_content = True
+                    shutil.copyfileobj(r.raw, f)
+            except Exception:
+                return super().do_GET()
 
         return super().do_GET()
         
@@ -1301,7 +1529,7 @@ if __name__ == '__main__':
                        help='Run as CGI Server')
     parser.add_argument('--bind', '-b', metavar='ADDRESS',
                         help='Specify alternate bind address '
-                             '[default: all interfaces]')
+                             '[default: 127.0.0.1]')
     parser.add_argument('--directory', '-d', default=os.getcwd(),
                         help='Specify alternative directory '
                         '[default:current directory]')
@@ -1329,5 +1557,5 @@ if __name__ == '__main__':
         HandlerClass=handler_class,
         ServerClass=DualStackServer,
         port=args.port,
-        bind=args.bind,
+        bind=args.bind or '127.0.0.1',
     )

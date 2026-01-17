@@ -1,7 +1,7 @@
 # S09 成就与产品级进度体系（M3）
 
 阶段编号：S09  
-阶段状态：planned  
+阶段状态：done  
 输入依赖：S07  
 输出产物：掌握度阈值定义、进度面板完善、成就系统、训练处方输出  
 
@@ -76,8 +76,21 @@ function isMastered(stat, rules) {
 
 | 功能项 | 状态 | 完成时间 | 问题与备注 |
 |---|---|---|---|
-| S09-F01 | planned |  |  |
-| S09-F02 | planned |  |  |
-| S09-F03 | planned |  |  |
-| S09-F04 | planned |  |  |
+| S09-F01 | done | 2026-01-17 | 掌握判定：repetitions + 近窗 correctRate + p90RtMs 上限（随 timeoutDefaultMs 因子）。 |
+| S09-F02 | done | 2026-01-17 | 指标面板增加 S09 区块，展示进度快照与连续天数/累计时长。 |
+| S09-F03 | done | 2026-01-17 | 成就：掌握里程碑 100/500/1000/2000/4000、连续天数 3/7/30、每日目标达成（基于当日 attempted≥dailyPlanSize）。 |
+| S09-F04 | done | 2026-01-17 | 会话结束自动输出处方：薄弱 TopN、明日到期数量、推荐训练规模与预计用时。 |
 
+#### 本阶段验证记录（手工/交互）
+
+1) 进度与掌握变化（可对账）
+- 导入字库（characters）与 unitStats 已存在的前提下，打开“指标面板”→点击“S09 刷新进度”
+- 预期：进度快照包含 trained/mastered/coverage，且 trained/mastered 可由 unitStats 反算
+
+2) 会话结束自动处方
+- 生成今日计划→开始今日计划→完成若干条目→结束训练
+- 预期：面板 S09 区块出现“训练处方（上次结束会话）”，包含 weakTopN、dueTomorrowCount、recommendedSize、estimatedMinutes
+
+3) 成就解锁
+- 连续训练：跨自然日完成会话后点击“S09 刷新进度”，streak_* 达到阈值自动写入 unlockedAt
+- 里程碑：当 mastered 达到阈值后点击“S09 刷新进度”，mastered_* 自动写入 unlockedAt

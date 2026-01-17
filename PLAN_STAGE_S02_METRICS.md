@@ -1,7 +1,7 @@
 # S02 指标采集与面板（M0）
 
 阶段编号：S02  
-阶段状态：planned  
+阶段状态：done  
 输入依赖：S01  
 输出产物：items 级数据采集、指标计算、最小指标面板入口（可对账）  
 
@@ -93,7 +93,18 @@ function computeSessionMetrics({ session, items }) {
 
 | 功能项 | 状态 | 完成时间 | 问题与备注 |
 |---|---|---|---|
-| S02-F01 | planned |  |  |
-| S02-F02 | planned |  |  |
-| S02-F03 | planned |  |  |
+| S02-F01 | done | 2026-01-16 | item 采集补齐：startedAt/firstInputAt/endedAt/rtMs/keystrokeCount/result；编码模式含 expected/inputNormalized/errorType/commonPrefixLen。 |
+| S02-F02 | done | 2026-01-16 | 指标计算按 TECH_SPEC：Accuracy/CPM/KSPC/AvgRT/TimeoutRate；输出 counts 与 TopN（错误/超时/RT）。 |
+| S02-F03 | done | 2026-01-16 | 练习页提供“打开指标面板”入口，实时/会话结束后均可展示并对账。 |
 
+#### 本阶段验证路径（MTP）
+
+1) 启动本地服务：`python3 run_server.py`，浏览器打开 `http://127.0.0.1:8000/`  
+2) 点击“开始训练”，在任一模式下完成至少 10 个 item（可含错误；也可等待超时触发 timeout）  
+3) 点击“结束训练”，再点“打开指标面板”  
+4) 对账检查：
+   - Attempted = Correct + Wrong + Timeout（skip 不计入 attempted；本阶段未产生 skip）
+   - Accuracy = Correct / Attempted
+   - CPM = Correct / sessionDurationMinutes（会话过短会导致 CPM 不稳定，但可计算）
+   - KSPC = 正确 item 的 keystrokeCount 平均值
+   - Avg RT(ms) = 正确 item 的 rtMs 平均值

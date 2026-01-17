@@ -1,7 +1,7 @@
 # S05 字库/编码库接入（4000+）与训练集合构建（M1）
 
 阶段编号：S05  
-阶段状态：planned  
+阶段状态：done  
 输入依赖：S04  
 输出产物：characters/words/unitStats 可用、编码映射导入流程、训练集合筛选入口  
 
@@ -84,7 +84,6 @@
 
 | 功能项 | 状态 | 完成时间 | 问题与备注 |
 |---|---|---|---|
-| S05-F01 | planned |  |  |
-| S05-F02 | planned |  |  |
-| S05-F03 | planned |  |  |
-
+| S05-F01 | done | 2026-01-16 | 支持 JSON/CSV 导入；入库 characters（freqRank/tags） |
+| S05-F02 | done | 2026-01-16 | 支持 JSON/CSV 导入；默认走用户导入并弹窗确认许可 |
+| S05-F03 | done | 2026-01-16 | 按 tags+freqRank 生成 unitList；可一键进入字符/编码训练联动 |

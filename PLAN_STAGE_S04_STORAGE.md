@@ -1,7 +1,7 @@
 # S04 存储改造（IndexedDB）与导入导出（M1）
 
 阶段编号：S04  
-阶段状态：planned  
+阶段状态：done  
 输入依赖：S02、S03  
 输出产物：IndexedDB schema、批量写入队列、数据导入/导出、localStorage 迁移完成  
 
@@ -88,14 +88,31 @@ function createBatchWriter({ flushFn, flushMs = 200, maxBatch = 20 }) {
   - 导出→清库→导入后：
     - sessions/items 数量一致
     - 面板指标一致
+- 可交互验证入口（MTP）：
+  - 打开“指标面板”：
+    - 可选择会话并从 IndexedDB 刷新
+    - 可执行“导出数据 / 导入数据 / 清空数据库 / S04 自检”
 
 ### 5.2 验收进度记录区（可回写）
 
 | 功能项 | 状态 | 完成时间 | 问题与备注 |
 |---|---|---|---|
-| S04-F01 | planned |  |  |
-| S04-F02 | planned |  |  |
-| S04-F03 | planned |  |  |
-| S04-F04 | planned |  |  |
-| S04-F05 | planned |  |  |
+| S04-F01 | done | 2026-01-16 | DB：settings/sessions/items/texts（M1 需要文本持久化） |
+| S04-F02 | done | 2026-01-16 | items 批量写入：200ms 或 20 条触发；结束会话强制 flush |
+| S04-F03 | done | 2026-01-16 | 面板支持从 IndexedDB 读取 sessions/items 并计算指标 |
+| S04-F04 | done | 2026-01-16 | 导出 JSON（含 meta+schemaVersion）；导入版本校验；id 冲突默认覆盖（put） |
+| S04-F05 | done | 2026-01-16 | 首次升级迁移旧 target/progress 至 IndexedDB，并清理旧 key |
 
+#### 本阶段验证记录（手工/交互）
+
+1) 持久化回归
+- 开始训练（字符/编码任一模式）→完成若干条目→结束训练→刷新页面→打开指标面板→下拉选择刚才会话→点击“从数据库刷新”，指标可展示
+
+2) 导入/导出回归
+- 打开指标面板→点击“导出数据”下载 JSON
+- 点击“清空数据库”→再次打开下拉应为空
+- 点击“导入数据”选择刚导出的 JSON→下拉会话恢复→指标一致
+
+3) 自检回归（不污染用户数据）
+- 打开指标面板→点击“S04 自检”
+- 预期：显示“自检通过（写入/读取/导出/导入）”

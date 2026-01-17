@@ -1,7 +1,7 @@
 # S08 AI 生成与本地服务联动（DeepSeek 代理）（M3）
 
 阶段编号：S08  
-阶段状态：planned  
+阶段状态：done  
 输入依赖：S07  
 输出产物：本地服务 API 实现、前端调用与结果入库、生成结果可复盘  
 
@@ -76,7 +76,14 @@ async function generateTextViaLocalServer(payload) {
 
 | 功能项 | 状态 | 完成时间 | 问题与备注 |
 |---|---|---|---|
-| S08-F01 | planned |  |  |
-| S08-F02 | planned |  |  |
-| S08-F03 | planned |  |  |
+| S08-F01 | done | 2026-01-17 | run_server.py 支持 GET /api/health，并返回 features.deepseekProxy/cacheFetch。 |
+| S08-F02 | done | 2026-01-17 | run_server.py 支持 POST /api/generate（generate/polish），按 API_SPEC 做输入限制与覆盖校验；Key 仅从环境变量读取。 |
+| S08-F03 | done | 2026-01-17 | 前端启动探测 health，deepseekProxy=true 才显示入口；对“今日计划”支持 AI 生成（polish）→覆盖校验→入库 texts（source=ai，记录 payload/coverage/promptHash 等），失败回退模板文本。 |
 
+本阶段验证记录（2026-01-17）：
+
+- 本地服务（mock）：`DEEPSEEK_MOCK=1 python3 run_server.py 8000`
+  - `GET http://127.0.0.1:8000/api/health` 返回 ok=true，features.deepseekProxy=true
+  - `POST http://127.0.0.1:8000/api/generate`（strategy=polish）返回 ok=true，meta.coverage.coverageRate=1.0
+- 前端联动（MTP）：
+  - 生成今日计划 → AI 生成文本(今日计划) → 预览返回 meta/promptHash/coverage 并写入 texts（source=ai）→ 开始今日计划可进入练习流程

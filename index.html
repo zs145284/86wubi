@@ -5,24 +5,163 @@
 </head>
 
 <body>
-	<div x-data="WubiInput()">
+	<div x-data="WubiInput()" x-init="init()">
 		<div>
+			<label><input type="radio" name="mode" value="char" x-model="mode" @change="onModeChanged()">字符模式</label>
+			<label><input type="radio" name="mode" value="code" x-model="mode" @change="onModeChanged()">编码模式</label>
+			<input type="button" @click="startSession()" value="开始训练" />
+			<input type="button" @click="endSession()" value="结束训练" :disabled="!session" />
+			<input type="button" @click="toggleMetricsPanel()" :value="showMetricsPanel ? '关闭指标面板' : '打开指标面板'" />
+			<input type="button" @click="clearStaticCache()" value="清理静态缓存" />
+			<input type="button" @click="clearGifCache()" value="清理拆字图缓存" />
+			<span x-show="isOffline">当前离线，拆字图可能缺失</span>
+			<span x-text="swStatusText"></span>
+			<span x-text="idbErrorText"></span>
+			<span x-text="persistStatusText"></span>
+			<span x-text="getSessionStatusText()"></span>
+		</div>
+
+		<div x-show="mode === 'char'">
 			<input type="button" @click="toggleTextarea" value="编辑输入文本" />
 			<input type="button" @click="resetProgress" value="重置进度" />
 		</div>
 
-		<textarea x-show="showTextarea" x-model="target" x-ref="textarea">
+		<textarea x-show="mode === 'char' && showTextarea" x-model="target" x-ref="textarea">
 		</textarea>
 
 		<div id="inputbox">
-			<input x-model="inputtext" @keyup="onTextChanged()" placeholder="在此开始输入" class="caret-hidden" id="inputtext"></input><br />
-			<input x-model.number="progress" type="number"></input><br />
-			<template x-if="!isStopWord(getCharacter())">
-				<img :src="`cache/${getCharacter()}.gif`" /><br />
-			</template>
+			<div x-show="mode === 'char'">
+				<input x-model="inputtext" @keydown="onCharKeyDown($event)" @keyup="onTextChanged()" placeholder="在此开始输入" class="caret-hidden" id="inputtext"></input><br />
+				<input x-model.number="progress" type="number"></input><br />
+				<template x-if="!isStopWord(getCharacter())">
+					<img :src="`cache/${getCharacter()}.gif`" /><br />
+				</template>
+				<div x-show="sessionByMode.char">超时阈值：<span x-text="(currentItemByMode.char && currentItemByMode.char.timeoutExplain) || ''"></span></div>
+			</div>
+
+			<div x-show="mode === 'code'">
+				<div>目标：<span x-text="getCodeCharacter()"></span></div>
+				<div>进度：<span x-text="getCodeProgressText()"></span></div>
+				<input x-model="codeInput" @keydown="onCodeKeyDown($event)" @input="onCodeInputChanged()" @keydown.enter.prevent="onCodeSubmit()" placeholder="输入演示编码（字母）" class="caret-hidden" id="codeinput"></input>
+				<input type="button" @click="onCodeSubmit()" value="提交" />
+				<input type="button" @click="toggleCodeHint()" :value="showCodeHint ? '隐藏编码' : '显示编码'" />
+				<div x-show="showCodeHint">编码：<span x-text="getExpectedCode()"></span></div>
+				<div x-show="sessionByMode.code">超时阈值：<span x-text="(currentItemByMode.code && currentItemByMode.code.timeoutExplain) || ''"></span></div>
+				<div x-text="codeFeedback"></div>
+			</div>
 		</div>
 
-		<p x-init="getText()">
+		<div x-show="showMetricsPanel">
+			<div>数据源：<span x-text="useLegacyLocalStorage ? 'localStorage(降级)' : 'IndexedDB'"></span></div>
+			<div x-show="!useLegacyLocalStorage">
+				<select x-model="selectedSessionIdByMode[mode]" @change="onPanelSessionChanged()">
+					<template x-for="s in recentSessionsByMode[mode]" :key="s.id">
+						<option :value="s.id" x-text="new Date(s.startedAt).toLocaleString()"></option>
+					</template>
+				</select>
+				<input type="button" @click="refreshPanelFromStorage()" value="从数据库刷新" />
+				<input type="button" @click="exportData()" value="导出数据" />
+				<input type="button" @click="openImportPicker()" value="导入数据" />
+				<input type="button" @click="clearDatabase()" value="清空数据库" />
+				<input type="button" @click="runS04SelfTest()" value="S04 自检" />
+				<span x-text="selfTestStatusText"></span>
+				<input type="button" @click="runS10SelfTest()" value="S10 自检" />
+				<span x-text="s10SelfTestStatusText"></span>
+				<input type="file" x-ref="importFile" accept="application/json" style="display:none" @change="onImportFileChange($event)" />
+				<input type="file" x-ref="charactersFile" accept="application/json,text/csv" style="display:none" @change="onCharactersFileChange($event)" />
+				<input type="file" x-ref="mappingsFile" accept="application/json,text/csv" style="display:none" @change="onMappingsFileChange($event)" />
+				<span x-text="exportStatusText"></span>
+				<div>
+					<div>字库：<span x-text="charactersCount"></span>，映射(char)：<span x-text="mappingsCharCount"></span>，映射(word)：<span x-text="mappingsWordCount"></span></div>
+					<input type="button" @click="openCharactersImportPicker()" value="导入字库(JSON/CSV)" />
+					<input type="button" @click="openMappingsImportPicker()" value="导入编码映射(JSON/CSV)" />
+					<div>
+						<div>领域标签：</div>
+						<template x-for="t in availableTags" :key="t">
+							<label style="margin-right:8px;">
+								<input type="checkbox" :value="t" x-model="selectedTags">
+								<span x-text="t"></span>
+							</label>
+						</template>
+					</div>
+					<div>
+						新字数量：<input x-model.number="newUnitsPerDay" type="number" min="0" style="width:80px;">
+						<input type="button" @click="generateTrainingUnitList()" value="生成训练集合" />
+						<input type="button" @click="applyGeneratedToCharMode()" value="应用到字符模式文本" />
+						<input type="button" @click="startCodeTrainingWithGeneratedUnits()" value="开始编码训练(使用集合)" />
+					</div>
+					<pre x-text="generatedUnitPreviewText"></pre>
+					<div x-text="datasetStatusText"></div>
+				</div>
+				<div>
+					<div>
+						超时设置：
+						默认(ms) <input x-model.number="timeoutDefaultMs" type="number" min="0" style="width:90px;" @change="onTimeoutSettingsChanged()">
+						<label style="margin-left:8px;">
+							<input type="checkbox" x-model="timeoutPersonalizedEnabled" @change="scheduleSaveTimeoutSettings()">
+							个性化
+						</label>
+						min(ms) <input x-model.number="timeoutMinMs" type="number" min="0" style="width:90px;" @change="onTimeoutSettingsChanged()">
+						factor <input x-model.number="timeoutFactor" type="number" step="0.1" min="0" style="width:80px;" @change="onTimeoutSettingsChanged()">
+						<input type="button" @click="runS06SelfTest()" value="S06 自检" />
+						<input type="button" @click="runS07SelfTest()" value="S07 自检" />
+						<span x-text="timeoutSelfTestStatusText"></span>
+						<span x-text="s07SelfTestStatusText"></span>
+					</div>
+					<div style="margin-top:6px;">
+						薄弱点输出：
+						最近N <input x-model.number="weakUnitsRecentN" type="number" min="1" style="width:90px;">
+						<input type="button" @click="generateWeakUnits()" value="生成 weakUnits" />
+					</div>
+					<div style="margin-top:6px;">
+						今日计划：
+						大小 <input x-model.number="dailyPlanSize" type="number" min="1" style="width:80px;">
+						<input type="button" @click="generateTodayPlan()" value="生成今日计划" />
+						<input type="button" @click="startTodayPlan()" value="开始今日计划" :disabled="!!sessionByMode[mode]" />
+						AI（本地服务）：<span x-text="aiHealthStatusText"></span>
+						<input type="button" @click="checkLocalAiHealth()" value="检测" />
+						<input type="button" x-show="aiEntryVisible" @click="generateAiTextForTodayPlan()" value="AI 生成文本(今日计划)" />
+						<span x-text="todayPlanStatusText"></span>
+					</div>
+					<pre x-text="weakUnitsPreviewText"></pre>
+					<pre x-text="todayPlanPreviewByMode[mode]"></pre>
+					<div x-show="aiEntryVisible">
+						<div x-text="aiGenerateStatusText"></div>
+						<pre x-text="aiGeneratedPreviewText"></pre>
+					</div>
+				</div>
+			</div>
+			<div>模式：<span x-text="mode"></span></div>
+			<div>Attempted：<span x-text="getMetricsAttempted()"></span></div>
+			<div>Correct：<span x-text="getMetricsCorrect()"></span></div>
+			<div>Wrong：<span x-text="getMetricsWrong()"></span></div>
+			<div>Timeout：<span x-text="getMetricsTimeout()"></span></div>
+			<div>Accuracy：<span x-text="getMetricsAccuracyText()"></span></div>
+			<div>CPM：<span x-text="getMetricsCpmText()"></span></div>
+			<div>KSPC：<span x-text="getMetricsKspcText()"></span></div>
+			<div>Avg RT(ms)：<span x-text="getMetricsAvgRtText()"></span></div>
+			<div>TimeoutRate：<span x-text="getMetricsTimeoutRateText()"></span></div>
+			<div>近7天趋势（CPM/Accuracy/TimeoutRate）：<span x-text="trend7dStatusTextByMode[mode]"></span></div>
+			<pre x-text="getTrend7dText()"></pre>
+			<div>错误 TopN：<span x-text="getTopNErrorsText()"></span></div>
+			<div>超时 TopN：<span x-text="getTopNTimeoutText()"></span></div>
+			<div>RT TopN：<span x-text="getTopNRtText()"></span></div>
+			<div style="margin-top:10px;">
+				<div>
+					S09：
+					<input type="button" @click="refreshS09Progress()" value="刷新进度" />
+					<span x-text="s09ProgressStatusText"></span>
+				</div>
+				<div style="margin-top:6px;">训练处方（上次结束会话）：</div>
+				<pre x-text="s09PrescriptionText"></pre>
+				<div style="margin-top:6px;">进度快照：</div>
+				<pre x-text="s09ProgressPreviewText"></pre>
+				<div style="margin-top:6px;">成就：</div>
+				<pre x-text="s09AchievementsPreviewText"></pre>
+			</div>
+		</div>
+
+		<p x-show="mode === 'char'">
 			<span x-text="getTargetDone()" class="text-done"></span><span id="cursor"></span><span x-text="getTargetTodo()" class="text-todo"></span>
 		</p>
 	</div>

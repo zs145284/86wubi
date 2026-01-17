@@ -1,7 +1,7 @@
 # S06 限时训练与个性化阈值（M1）
 
 阶段编号：S06  
-阶段状态：planned  
+阶段状态：done  
 输入依赖：S02、S04  
 输出产物：timeout 机制、阈值配置与个性化、薄弱点输出联动  
 
@@ -66,7 +66,17 @@ function startTimeoutTimer({ item, getTimeoutMs, onTimeout }) {
 
 | 功能项 | 状态 | 完成时间 | 问题与备注 |
 |---|---|---|---|
-| S06-F01 | planned |  |  |
-| S06-F02 | planned |  |  |
-| S06-F03 | planned |  |  |
+| S06-F01 | done | 2026-01-16 | 超时阈值可配置；timeout 元信息写入 item.extra（timeoutMs/source/explain）。 |
+| S06-F02 | done | 2026-01-16 | unitStats 维护 recentRtMs(最近50) 与 p90RtMs；个性化阈值= max(minMs, p90*factor)，并展示 explain。 |
+| S06-F03 | done | 2026-01-16 | 面板可按最近 N 次 items 生成 weakUnits JSON（含 byReason），用于 S07 输入。 |
 
+#### 本阶段验证路径（MTP）
+
+1) 启动本地服务：`python3 run_server.py`，浏览器打开 `http://127.0.0.1:8000/`  
+2) 打开“指标面板”：
+   - 在“超时设置”里把默认阈值改为 2000ms，关闭个性化，开始训练等待 2 秒不输入，应触发 timeout  
+   - 再开启个性化、设置 min=1500、factor=1.5，多次练习同一字（正确完成并形成 rtMs），观察“超时阈值”说明从“默认”变为“个性化 max(...)”  
+3) 点击 “S06 自检”，应显示 `自检通过（p90/个性化阈值/可复现记录）`  
+4) 点击 “生成 weakUnits”，在输出 JSON 中检查：
+   - `weakUnits` 为数组（含 unitType/unitValue/reasons）
+   - `byReason` 中包含 highErrorRate/highTimeoutRate/highRt 的 Top 列表

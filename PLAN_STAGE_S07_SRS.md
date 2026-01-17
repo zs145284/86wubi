@@ -1,7 +1,7 @@
 # S07 SRS/遗忘曲线与计划生成（M2）
 
 阶段编号：S07  
-阶段状态：planned  
+阶段状态：done  
 输入依赖：S05、S06  
 输出产物：每日计划生成器、模板文本生成器、dueAt 更新与可解释摘要  
 
@@ -85,8 +85,7 @@ function generateDailyPlan({ dueUnits, weakUnits, newUnits, size }) {
 
 | 功能项 | 状态 | 完成时间 | 问题与备注 |
 |---|---|---|---|
-| S07-F01 | planned |  |  |
-| S07-F02 | planned |  |  |
-| S07-F03 | planned |  |  |
-| S07-F04 | planned |  |  |
-
+| S07-F01 | done | 2026-01-17 | item 结束后按 TECH_SPEC 6 更新 repetitions/intervalDays/ef/dueAt。 |
+| S07-F02 | done | 2026-01-17 | 今日计划生成：到期/薄弱/新字按 70/20/10 组合，并输出可解释摘要。 |
+| S07-F03 | done | 2026-01-17 | 模板文本生成并做覆盖校验（coverageRate=100%）。 |
+| S07-F04 | done | 2026-01-17 | 练习页支持“生成/开始今日计划”，执行后 dueAt 更新并影响下次计划。 |
