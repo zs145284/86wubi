@@ -34,7 +34,7 @@
 				<input x-model="inputtext" @keydown="onCharKeyDown($event)" @keyup="onTextChanged()" placeholder="在此开始输入" class="caret-hidden" id="inputtext"></input><br />
 				<input x-model.number="progress" type="number"></input><br />
 				<template x-if="!isStopWord(getCharacter())">
-					<img :src="`cache/${getCharacter()}.gif`" /><br />
+					<img x-show="charGifErrorChar !== getCharacter()" :src="`cache/${getCharacter()}.gif`" @error="charGifErrorChar = getCharacter()" /><br />
 				</template>
 				<div x-show="sessionByMode.char">超时阈值：<span x-text="(currentItemByMode.char && currentItemByMode.char.timeoutExplain) || ''"></span></div>
 			</div>

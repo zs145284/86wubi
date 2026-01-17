@@ -196,6 +196,82 @@ function WubiInput() {
 		const DB_VERSION = 3;
 		let db = null;
 
+		function toIdbCloneable(value, seen) {
+			if (value === null) {
+				return null;
+			}
+			const t = typeof value;
+			if (t === 'string' || t === 'number' || t === 'boolean' || t === 'bigint') {
+				return value;
+			}
+			if (t === 'undefined' || t === 'function' || t === 'symbol') {
+				return null;
+			}
+			if (value instanceof Date) {
+				return new Date(value.getTime());
+			}
+			if (value instanceof RegExp) {
+				return new RegExp(value.source, value.flags);
+			}
+			if (value instanceof ArrayBuffer) {
+				return value.slice(0);
+			}
+			if (ArrayBuffer.isView(value)) {
+				if (value instanceof DataView) {
+					return new DataView(value.buffer.slice(0), value.byteOffset, value.byteLength);
+				}
+				if (typeof value.slice === 'function') {
+					return value.slice();
+				}
+				try {
+					return new value.constructor(value);
+				} catch (e) {
+					return null;
+				}
+			}
+			if (!seen) {
+				seen = new WeakMap();
+			}
+			if (seen.has(value)) {
+				return seen.get(value);
+			}
+			if (Array.isArray(value)) {
+				const out = new Array(value.length);
+				seen.set(value, out);
+				for (let i = 0; i < value.length; i++) {
+					out[i] = toIdbCloneable(value[i], seen);
+				}
+				return out;
+			}
+			if (value instanceof Map) {
+				const out = [];
+				seen.set(value, out);
+				for (const [k, v] of value.entries()) {
+					out.push([toIdbCloneable(k, seen), toIdbCloneable(v, seen)]);
+				}
+				return out;
+			}
+			if (value instanceof Set) {
+				const out = [];
+				seen.set(value, out);
+				for (const v of value.values()) {
+					out.push(toIdbCloneable(v, seen));
+				}
+				return out;
+			}
+			const out = {};
+			seen.set(value, out);
+			for (const k of Object.keys(value)) {
+				const v = value[k];
+				const vt = typeof v;
+				if (vt === 'undefined' || vt === 'function' || vt === 'symbol') {
+					continue;
+				}
+				out[k] = toIdbCloneable(v, seen);
+			}
+			return out;
+		}
+
 		async function open() {
 			if (db) {
 				return db;
@@ -275,7 +351,7 @@ function WubiInput() {
 			const store = tx.objectStore('settings');
 			const now = Date.now();
 			for (const e of entries) {
-				store.put({key: e.key, value: e.value, updatedAt: now});
+				store.put({key: e.key, value: toIdbCloneable(e.value), updatedAt: now});
 			}
 			await idbTxnDone(tx);
 		}
@@ -293,7 +369,7 @@ function WubiInput() {
 			ensureOpen();
 			const tx = db.transaction(['texts'], 'readwrite');
 			const store = tx.objectStore('texts');
-			store.put({id, title: title ?? null, content, source: source ?? 'builtin', constraints: constraints ?? null, updatedAt: Date.now()});
+			store.put({id, title: title ?? null, content, source: source ?? 'builtin', constraints: constraints ? toIdbCloneable(constraints) : null, updatedAt: Date.now()});
 			await idbTxnDone(tx);
 		}
 
@@ -301,7 +377,7 @@ function WubiInput() {
 			ensureOpen();
 			const tx = db.transaction(['sessions'], 'readwrite');
 			const store = tx.objectStore('sessions');
-			store.put(session);
+			store.put(toIdbCloneable(session));
 			await idbTxnDone(tx);
 		}
 
@@ -332,7 +408,7 @@ function WubiInput() {
 			const tx = db.transaction(['items'], 'readwrite');
 			const store = tx.objectStore('items');
 			for (const item of items) {
-				store.put(item);
+				store.put(toIdbCloneable(item));
 			}
 			await idbTxnDone(tx);
 		}
@@ -457,7 +533,7 @@ function WubiInput() {
 			const tx = db.transaction(['unitStats'], 'readwrite');
 			const store = tx.objectStore('unitStats');
 			for (const r of rows || []) {
-				store.put(r);
+				store.put(toIdbCloneable(r));
 			}
 			await idbTxnDone(tx);
 		}
@@ -529,28 +605,28 @@ function WubiInput() {
 			const wStore = tx.objectStore('words');
 			const usStore = tx.objectStore('unitStats');
 			for (const row of settings || []) {
-				sStore.put(row);
+				sStore.put(toIdbCloneable(row));
 			}
 			for (const row of texts || []) {
-				tStore.put(row);
+				tStore.put(toIdbCloneable(row));
 			}
 			for (const row of sessions || []) {
-				seStore.put(row);
+				seStore.put(toIdbCloneable(row));
 			}
 			for (const row of items || []) {
-				iStore.put(row);
+				iStore.put(toIdbCloneable(row));
 			}
 			for (const row of characters || []) {
-				cStore.put(row);
+				cStore.put(toIdbCloneable(row));
 			}
 			for (const row of mappings || []) {
-				mStore.put(row);
+				mStore.put(toIdbCloneable(row));
 			}
 			for (const row of words || []) {
-				wStore.put(row);
+				wStore.put(toIdbCloneable(row));
 			}
 			for (const row of unitStats || []) {
-				usStore.put(row);
+				usStore.put(toIdbCloneable(row));
 			}
 			await idbTxnDone(tx);
 		}
@@ -1061,6 +1137,7 @@ function WubiInput() {
 		showCodeHint: true,
 		showMetricsPanel: false,
 		isOffline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
+		charGifErrorChar: null,
 		swStatusText: '',
 
 		showTextarea: false,
@@ -1075,8 +1152,29 @@ function WubiInput() {
 			this.checkLocalAiHealth();
 			try {
 				const p = typeof URLSearchParams === 'function' ? new URLSearchParams(location.search || '') : null;
-				if (p && p.get('selftest') === 's10') {
-					setTimeout(() => this.runS10SelfTest(), 0);
+				if (p) {
+					const s = String(p.get('selftest') || '').trim().toLowerCase();
+					if (s === 's04') {
+						this.showMetricsPanel = true;
+						setTimeout(() => this.runS04SelfTest(), 0);
+					} else if (s === 's06') {
+						this.showMetricsPanel = true;
+						setTimeout(() => this.runS06SelfTest(), 0);
+					} else if (s === 's07') {
+						this.showMetricsPanel = true;
+						setTimeout(() => this.runS07SelfTest(), 0);
+					} else if (s === 's10') {
+						this.showMetricsPanel = true;
+						setTimeout(() => this.runS10SelfTest(), 0);
+					} else if (s === 'all') {
+						this.showMetricsPanel = true;
+						setTimeout(async () => {
+							await this.runS04SelfTest();
+							await this.runS06SelfTest();
+							await this.runS07SelfTest();
+							await this.runS10SelfTest();
+						}, 0);
+					}
 				}
 			} catch (e) {
 			}
@@ -2617,6 +2715,12 @@ function WubiInput() {
 		async runS04SelfTest() {
 			if (!this.idbReady || this.useLegacyLocalStorage || !this.storage) {
 				this.selfTestStatusText = '自检失败：IndexedDB 不可用';
+				if (typeof fetch === 'function') {
+					try {
+						await fetch('/api/health?selftest=s04&ok=0&error=idb_unavailable', {method: 'GET', cache: 'no-store'});
+					} catch (e) {
+					}
+				}
 				return;
 			}
 			const mode = normalizeMode(this.mode);
@@ -2691,6 +2795,12 @@ function WubiInput() {
 				await this.storage.deleteSession(sessionId);
 				await this.refreshSessionsFromStorage();
 				this.selfTestStatusText = '自检通过（写入/读取/导出/导入）';
+				if (typeof fetch === 'function') {
+					try {
+						await fetch('/api/health?selftest=s04&ok=1', {method: 'GET', cache: 'no-store'});
+					} catch (e) {
+					}
+				}
 			} catch (e) {
 				try {
 					await this.storage.deleteItemsBySessionId(sessionId);
@@ -2698,12 +2808,25 @@ function WubiInput() {
 				} catch (_) {
 				}
 				this.selfTestStatusText = '自检失败';
+				const msg = typeof e?.message === 'string' && e.message ? e.message : 'unknown';
+				if (typeof fetch === 'function') {
+					try {
+						await fetch(`/api/health?selftest=s04&ok=0&error=${encodeURIComponent(msg)}`, {method: 'GET', cache: 'no-store'});
+					} catch (e) {
+					}
+				}
 			}
 		},
 
 		async runS06SelfTest() {
 			if (!this.idbReady || this.useLegacyLocalStorage || !this.storage) {
 				this.timeoutSelfTestStatusText = '自检失败：IndexedDB 不可用';
+				if (typeof fetch === 'function') {
+					try {
+						await fetch('/api/health?selftest=s06&ok=0&error=idb_unavailable', {method: 'GET', cache: 'no-store'});
+					} catch (e) {
+					}
+				}
 				return;
 			}
 			const testUnit = '龘';
@@ -2740,8 +2863,21 @@ function WubiInput() {
 					throw new Error('item extra mismatch');
 				}
 				this.timeoutSelfTestStatusText = '自检通过（p90/个性化阈值/可复现记录）';
+				if (typeof fetch === 'function') {
+					try {
+						await fetch('/api/health?selftest=s06&ok=1', {method: 'GET', cache: 'no-store'});
+					} catch (e) {
+					}
+				}
 			} catch (e) {
 				this.timeoutSelfTestStatusText = '自检失败';
+				const msg = typeof e?.message === 'string' && e.message ? e.message : 'unknown';
+				if (typeof fetch === 'function') {
+					try {
+						await fetch(`/api/health?selftest=s06&ok=0&error=${encodeURIComponent(msg)}`, {method: 'GET', cache: 'no-store'});
+					} catch (e) {
+					}
+				}
 			} finally {
 				try {
 					await this.storage.deleteUnitStats([id]);
@@ -2756,6 +2892,12 @@ function WubiInput() {
 		async runS07SelfTest() {
 			if (!this.idbReady || this.useLegacyLocalStorage || !this.storage) {
 				this.s07SelfTestStatusText = 'S07 自检失败：IndexedDB 不可用';
+				if (typeof fetch === 'function') {
+					try {
+						await fetch('/api/health?selftest=s07&ok=0&error=idb_unavailable', {method: 'GET', cache: 'no-store'});
+					} catch (e) {
+					}
+				}
 				return;
 			}
 			const testUnit = '龘';
@@ -2793,8 +2935,21 @@ function WubiInput() {
 					throw new Error('coverage mismatch');
 				}
 				this.s07SelfTestStatusText = 'S07 自检通过（SRS/dueAt/计划/覆盖）';
+				if (typeof fetch === 'function') {
+					try {
+						await fetch('/api/health?selftest=s07&ok=1', {method: 'GET', cache: 'no-store'});
+					} catch (e) {
+					}
+				}
 			} catch (e) {
 				this.s07SelfTestStatusText = 'S07 自检失败';
+				const msg = typeof e?.message === 'string' && e.message ? e.message : 'unknown';
+				if (typeof fetch === 'function') {
+					try {
+						await fetch(`/api/health?selftest=s07&ok=0&error=${encodeURIComponent(msg)}`, {method: 'GET', cache: 'no-store'});
+					} catch (e) {
+					}
+				}
 			} finally {
 				try {
 					await this.storage.deleteUnitStats([id]);
